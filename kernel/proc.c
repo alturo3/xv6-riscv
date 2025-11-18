@@ -688,3 +688,21 @@ procdump(void)
     printf("\n");
   }
 }
+// 
+// ESTE ES TU CÓDIGO NUEVO PARA GETPPID
+//
+uint64
+sys_getppid(void)
+{
+  struct proc *p = myproc(); // Obtiene el proceso actual
+
+  // El puntero 'parent' apunta al proceso padre.
+  // Debemos verificar que 'parent' no sea nulo
+  // (lo que pasaría con el primer proceso, 'init').
+  if(p->parent) {
+    return p->parent->pid; // Devuelve el PID del padre
+  }
+
+  // Si no hay padre, devolvemos -1 (o 0)
+  return -1; 
+}
