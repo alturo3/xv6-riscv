@@ -5,6 +5,12 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+// kernel/proc.c
+
+// ... (debajo de #include "spinlock.h", etc.)
+
+// --- INICIO PRNG (Generador Aleatorio) ---
+// Usamos un LCG simple porque estamos en el kernel.
 
 struct cpu cpus[NCPU];
 
@@ -124,7 +130,8 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+  p->tickets = 100;     // Valor por defecto
+  p->run_slices = 0;
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     freeproc(p);
@@ -413,14 +420,25 @@ kwait(uint64 addr)
     sleep(p, &wait_lock);  //DOC: wait-sleep
   }
 }
+// --- INICIO PRNG (Generador Aleatorio) ---
+// Usamos un LCG simple porque estamos en el kernel.
+static unsigned long next_rand = 1;
 
-// Per-CPU process scheduler.
-// Each CPU calls scheduler() after setting itself up.
-// Scheduler never returns.  It loops, doing:
-//  - choose a process to run.
-//  - swtch to start running that process.
-//  - eventually that process transfers control
-//    via swtch back to the scheduler.
+int
+rand(void)
+{
+    next_rand = next_rand * 1103515245 + 12345;
+    return (unsigned int)(next_rand / 65536) % 32768;
+}
+
+// Genera un número aleatorio en [min, max]
+int
+rand_in_range(int min, int max)
+{
+    if (min > max) return min;
+    return min + (rand() % (max - min + 1));
+}
+// --- FIN PRNG ---
 void
 scheduler(void)
 {
@@ -429,36 +447,61 @@ scheduler(void)
 
   c->proc = 0;
   for(;;){
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
+    // Habilitar interrupciones
     intr_on();
-    intr_off();
 
-    int found = 0;
+    // --- INICIO LÓGICA DE LOTERÍA (VERSIÓN 2.0) ---
+
+    // PASO 1: Calcular el total de tickets de procesos RUNNABLE
+    int total_tickets = 0;
     for(p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
+      acquire(&p->lock); // Bloqueo individual
       if(p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
+        total_tickets += p->tickets;
+      }
+      release(&p->lock); // Liberar bloqueo individual
+    }
+
+    // Robustez: Si no hay procesos, continuar
+    if(total_tickets == 0) {
+      continue;
+    }
+
+    // PASO 2: Generar un ticket ganador
+    int winner_ticket = rand_in_range(1, total_tickets);
+    int count = 0;
+
+    // PASO 3: Encontrar al ganador
+    for(p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock); // Bloqueo individual
+
+      if(p->state != RUNNABLE) {
+        release(&p->lock);
+        continue;
+      }
+
+      // Acumular tickets
+      count += p->tickets;
+
+      if(count >= winner_ticket) {
+        // ¡Encontramos al ganador!
         p->state = RUNNING;
         c->proc = p;
+
+        // Contabilidad (Req. 4)
+        p->run_slices++; 
+
         swtch(&c->context, &p->context);
 
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
+        // El proceso terminó de ejecutarse
         c->proc = 0;
-        found = 1;
+        release(&p->lock); // Liberar bloqueo
+        break; // Salir del bucle 'for' y empezar de nuevo
       }
-      release(&p->lock);
+
+      release(&p->lock); // Liberar bloqueo si no es el ganador
     }
-    if(found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
-      asm volatile("wfi");
-    }
+    // --- FIN LÓGICA DE LOTERÍA ---
   }
 }
 
@@ -674,17 +717,21 @@ procdump(void)
   [ZOMBIE]    "zombie"
   };
   struct proc *p;
-  char *state;
+  char *statestr;
 
-  printf("\n");
+  // a. CAMBIA EL TÍTULO
+  printf("\npid | state | name | tickets | slices\n");
+
   for(p = proc; p < &proc[NPROC]; p++){
     if(p->state == UNUSED)
       continue;
     if(p->state >= 0 && p->state < NELEM(states) && states[p->state])
-      state = states[p->state];
+      statestr = states[p->state];
     else
-      state = "???";
-    printf("%d %s %s", p->pid, state, p->name);
+      statestr = "???";
+
+    // b. CAMBIA LA LÍNEA DE LA FILA
+    printf("%d | %s | %s | %d | %d", p->pid, statestr, p->name, p->tickets, p->run_slices);
     printf("\n");
   }
 }

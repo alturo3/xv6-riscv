@@ -107,3 +107,24 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+// kernel/sysproc.c
+
+// ... otras funciones como sys_sleep ...
+
+uint64
+sys_settickets(void)
+{
+  int n; // Variable para los tickets
+
+  // Lee el argumento entero (n) desde el espacio de usuario
+  argint(0, &n); // <-- SE QUITÓ EL "IF(... < 0)"
+
+  // Robustez: si n < 1, asignar 1
+  if(n < 1)
+    n = 1;
+
+  // Asigna los tickets al proceso actual
+  myproc()->tickets = n;
+
+  return 0; // Éxito
+}
