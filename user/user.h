@@ -24,7 +24,9 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
-
+int settickets(int);
+int mrdprotect(void *addr, int len);   // Nuevo [cite: 129]
+int munrdprotect(void *addr, int len); // Nuevo [cite: 135]
 // ulib.c
 int stat(const char*, struct stat*);
 char* strcpy(char*, const char*);

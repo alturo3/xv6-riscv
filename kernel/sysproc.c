@@ -107,3 +107,44 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+// kernel/sysproc.c - Pega esto al final
+
+uint64
+sys_mrdprotect(void)
+{
+  uint64 addr;
+  int len;
+
+  // 1. Leer argumentos: arg 0 es addr, arg 1 es len
+  if(argaddr(0, &addr) < 0 || argint(1, &len) < 0)
+    return -1;
+
+  // 2. Validaciones de seguridad requeridas
+  if(len <= 0) 
+    return -1;
+  
+  // Debe estar alineada a página (multiplo de 4096)
+  if(addr % PGSIZE != 0) 
+    return -1;
+
+  // 3. Llamar a nuestra función con enable_read = 0 (Quitar lectura)
+  // [cite: 71, 75]
+  return uvm_rdprotect(addr, len, 0); 
+}
+
+uint64
+sys_munrdprotect(void)
+{
+  uint64 addr;
+  int len;
+
+  if(argaddr(0, &addr) < 0 || argint(1, &len) < 0)
+    return -1;
+
+  if(len <= 0) return -1;
+  if(addr % PGSIZE != 0) return -1;
+
+  // Llamar a nuestra función con enable_read = 1 (Poner lectura)
+  // [cite: 72, 81]
+  return uvm_rdprotect(addr, len, 1); 
+}

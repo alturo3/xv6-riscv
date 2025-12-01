@@ -484,3 +484,45 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+int
+uvm_rdprotect(uint64 va, uint64 len, int enable_read)
+{
+  uint64 a, last;
+  pte_t *pte;
+  struct proc *p = myproc();
+
+  // Redondear direcciones a límites de página (hacia abajo)
+  a = PGROUNDDOWN(va);
+  last = PGROUNDDOWN(va + len - 1);
+
+  for(;;){
+    // 1. Buscar la entrada en la tabla de páginas (PTE)
+    // walk() devuelve la dirección física del PTE. 
+    // El '0' al final significa "no crear página nueva si no existe".
+    if((pte = walk(p->pagetable, a, 0)) == 0)
+      return -1; // Error: página no mapeada [cite: 202]
+
+    // 2. Verificar que sea válida (PTE_V) y de usuario (PTE_U)
+    if((*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
+      return -1; // [cite: 190, 194]
+
+    // 3. Modificar el bit PTE_R (Read)
+    if(enable_read) {
+        *pte |= PTE_R;  // Activar lectura (OR bitwise)
+    } else {
+        *pte &= ~PTE_R; // Desactivar lectura (AND con NOT)
+    }
+
+    // 4. Avanzar a la siguiente página
+    if(a == last)
+      break;
+    a += PGSIZE;
+  }
+
+  // IMPORTANTE: Flush TLB.
+  // Avisamos al procesador que los permisos cambiaron para que no use
+  // una versión vieja guardada en caché.
+  sfence_vma(); 
+
+  return 0;
+}
